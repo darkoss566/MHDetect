@@ -109,8 +109,6 @@ The algorithm evaluates the provided input table and assigns a binary score (1 =
 
 - Structural Variants (LoF_SV):
 
-- Deletions (<DEL>): Marked as LoF if the deletion overlaps any portion of the gene.
-
 - Other SVs (<DUP>, <INV>, <TRA>): Marked as LoF if they disrupt the structural integrity of the gene (i.e., one breakpoint is located within the gene boundaries and the other externally).
 
 Final Status (LoF): A maximum-score integration is applied. A single positive criterion across any of the data streams is sufficient to classify the gene as at least partially inactivated.
