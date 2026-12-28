@@ -606,54 +606,69 @@ MHDetect=function(vcf,k,N,genome, Interval){
   # This function, 'REPEATS_counter', counts the number of repeats in sequences before and after insertions.
   REPEATS_counter <- function(indels_before_after) {
     n <- nrow(indels_before_after)
-    repeat_count <- integer(n)
+    repeat_count <- numeric(n)
 
     if (n > 0L) {
-      ind_vec <- as.character(indels_before_after$indels)
-      aft_vec <- as.character(indels_before_after$after)
-      len_ind <- nchar(ind_vec)
-      len_aft <- nchar(aft_vec)
-      valid <- which(len_ind > 0L & len_aft > 0L)
+      indels_chr <- as.character(indels_before_after$indels)
+      after_chr <- as.character(indels_before_after$after)
 
-      if (length(valid) > 0L) {
-        repeat_count[valid] <- vapply(valid, function(i) {
-          d <- ind_vec[i]
-          a <- aft_vec[i]
-          step <- len_ind[i]
-          df <- substr(d, 1L, len_aft[i])
-          repeats <- gregexpr(df, a, fixed = TRUE)[[1L]]
-          if (repeats[1L] != 1L) return(0L)
-          if (length(repeats) == 1L) return(1L)
+      for (i in seq_len(n)) {
+        length_indels <- nchar(toString(indels_before_after$indels[i]))
 
-          diffs <- diff(repeats) == step
-          b <- match(FALSE, diffs)
-          if (is.na(b)) length(repeats) else b
-        }, integer(1L))
+        if (length_indels > 0L) {
+          length_after <- nchar(after_chr[i])
+          df <- substr(indels_chr[i], 1L, length_after)
+          repeats <- unlist(gregexpr(df, after_chr[i]), use.names = FALSE)
+
+          if (!is.na(repeats[1L]) && repeats[1L] == 1L) {
+            a <- diff(repeats) == length_indels
+            b <- match(FALSE, a)
+            repeat_count[i] <- if (is.na(b)) length(repeats) else b
+          } else {
+            repeat_count[i] <- 0
+          }
+        } else {
+          repeat_count[i] <- 0
+        }
       }
     }
 
-    data.frame(indels_before_after, repeat_count = repeat_count, stringsAsFactors = FALSE)
+    data.frame(
+      indels_before_after,
+      repeat_count = repeat_count,
+      stringsAsFactors = FALSE
+    )
   }
 
   # This function, 'NUCLEOTIDE_counter', counts the number of matching nucleotides in sequences before and after insertions.
   NUCLEOTIDE_counter <- function(REPEATS) {
     n <- nrow(REPEATS)
-    matching_nucleotides_count <- integer(n)
+    matching_nucleotides_count <- numeric(n)
 
     if (n > 0L) {
-      ind_vec <- as.character(REPEATS$indels)
-      aft_vec <- as.character(REPEATS$after)
-      len_ind <- nchar(ind_vec)
-      len_aft <- nchar(aft_vec)
+      indels_chr <- as.character(REPEATS$indels)
+      after_chr <- as.character(REPEATS$after)
 
-      matching_nucleotides_count <- vapply(seq_len(n), function(i) {
-        n_cmp <- min(len_ind[i], len_aft[i])
-        if (n_cmp == 0L) return(0L)
-        d_raw <- charToRaw(substr(ind_vec[i], 1L, n_cmp))
-        a_raw <- charToRaw(substr(aft_vec[i], 1L, n_cmp))
-        diffs <- which(d_raw != a_raw)
-        if (length(diffs) == 0L) n_cmp else diffs[1L] - 1L
-      }, integer(1L))
+      for (i in seq_len(n)) {
+        length_after <- nchar(after_chr[i])
+        length_indel <- nchar(indels_chr[i])
+
+        delecja_skrocona <- substr(indels_chr[i], 1L, length_after)
+        after_skrocona <- substr(after_chr[i], 1L, length_indel)
+
+        indel <- as.data.frame(
+          Map(intToUtf8, as.list(utf8ToInt(delecja_skrocona))),
+          stringsAsFactors = FALSE
+        )
+        after <- as.data.frame(
+          Map(intToUtf8, as.list(utf8ToInt(after_skrocona))),
+          stringsAsFactors = FALSE
+        )
+
+        line <- as.logical(indel == after)
+        a <- match(FALSE, line)
+        matching_nucleotides_count[i] <- if (is.na(a)) length(line) else a - 1
+      }
     }
 
     data.frame(
@@ -672,7 +687,7 @@ MHDetect=function(vcf,k,N,genome, Interval){
     microhomology_classification <- ifelse(
       rep_v >= 2L,
       "Repeat-mediated",
-      ifelse(mh_v >= N, "Microhomology mediated", "Other")
+      ifelse(mh_v >= N, "Microhomology mediated", "No classification")
     )
 
     data.frame(
