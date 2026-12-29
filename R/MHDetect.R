@@ -32,116 +32,194 @@
 
 MHDetect=function(vcf,k,N,genome, Interval){
 
-  class_indel <- function(vcf) {
-    indels <- rowRanges(vcf)
-    filt <- mcols(indels)$FILTER
-    keep <- if (!is.null(filt)) !is.na(filt) & filt == "PASS" else rep(TRUE, length(indels))
-    indels_pass <- indels[keep]
+  class_indel = function(vcf){
+    # Get indel rows from VCF
+    indels = rowRanges(vcf)
+
+    # Filter indels with FILTER = 'PASS'
+    indels_pass = indels[indels$FILTER == 'PASS']
+
+    # Set sequence levels style to "UCSC"
     seqlevelsStyle(indels_pass) <- "UCSC"
 
-    if (length(indels_pass) == 0L) {
-      return(data.frame(
-        seqnames = character(0), start = integer(0), end = integer(0),
-        ALT = character(0), REF = character(0), indel = character(0),
-        stringsAsFactors = FALSE
-      ))
+    # Create a data frame from indels_pass
+    indels_pass_data_frame <- data.frame(indels_pass)
+
+    # Create data frames for indel properties
+    Start <- data.frame(indels_pass_data_frame$start)
+    colnames(Start) <- c('start')
+
+    End <- data.frame(indels_pass_data_frame$end)
+    colnames(End) <- c('end')
+
+    ALT_indels = data.frame(indels_pass$ALT)[-c(1, 2)]
+    REF_indels = data.frame(indels_pass$REF)
+
+    chr <- data.frame(indels_pass_data_frame$seqnames)
+    colnames(chr) <- c('seqnames')
+
+    indels_data.frame = data.frame(chr, Start, End, ALT_indels, REF_indels)
+    colnames(indels_data.frame) <- c('seqnames', 'start', 'end', 'ALT', 'REF')
+
+    # Create a data frame for indel classification
+    del_ins_MNV_SNV <- data.frame(matrix(nrow = nrow(indels_data.frame), ncol = 1))
+    colnames(del_ins_MNV_SNV) <- c('indel')
+
+    # Classify indels based on length and differences between ALT and REF
+    for (i in 1:nrow(indels_data.frame)){
+      length_ALT = nchar(indels_data.frame$ALT)[i]
+      length_REF = nchar(indels_data.frame$REF)[i]
+
+      if (length_REF > length_ALT){
+        del_ins_MNV_SNV[i, ] = 'deletion'
+      } else if (length_REF < length_ALT){
+        del_ins_MNV_SNV[i, ] = 'insertion'
+      } else if (indels_data.frame$ALT[i] != indels_data.frame$REF[i] && length_REF == 1){
+        del_ins_MNV_SNV[i, ] = 'SNV'
+      } else if (length_REF == length_ALT && indels_data.frame$ALT[i] == indels_data.frame$REF[i]){
+        del_ins_MNV_SNV[i, ] = 'no_class'
+      } else {
+        del_ins_MNV_SNV[i, ] = 'MNV'
+      }
     }
 
-    alt_vec <- as.character(unlist(pc(alt(vcf)[keep]), use.names = FALSE))
-    ref_vec <- as.character(indels_pass$REF)
-    len_alt <- nchar(alt_vec)
-    len_ref <- nchar(ref_vec)
+    indels_data.frame = data.frame(indels_data.frame, del_ins_MNV_SNV)
 
-    indel <- character(length(indels_pass))
-    indel[len_ref > len_alt] <- "deletion"
-    indel[len_ref < len_alt] <- "insertion"
-    eq_len <- len_ref == len_alt
-    indel[eq_len & alt_vec == ref_vec] <- "no_class"
-    indel[eq_len & alt_vec != ref_vec & len_ref == 1L] <- "SNV"
-    indel[eq_len & alt_vec != ref_vec & len_ref != 1L] <- "MNV"
-
-    data.frame(
-      seqnames = as.character(seqnames(indels_pass)),
-      start = start(indels_pass),
-      end = end(indels_pass),
-      ALT = alt_vec,
-      REF = ref_vec,
-      indel = indel,
-      stringsAsFactors = FALSE
-    )
+    # Return the classified indel data frame
+    return(indels_data.frame)
   }
 
   #deletions
-  deletions_maker <- function(del_ALT) {
-    n <- nrow(del_ALT)
-    if (n == 0L) {
-      out <- del_ALT
-      out$deletion <- character(0)
-      names(out) <- c("seqnames", "start", "end", "ALT", "REF", "indel_class", "deletion")
-      return(out)
+  deletions_maker = function(del_ALT){
+    # Split ALT and REF for easier manipulation
+    ALT_del = data.frame(del_ALT$ALT)
+    colnames(ALT_del) <- c('ALT')
+
+    REF_del = data.frame(del_ALT$REF)
+    colnames(REF_del) <- c('REF')
+
+    # Combine ALT and REF to create deletions
+    deletions = data.frame(REF_del, ALT_del)
+
+    # Create a data frame to store deletions
+    deletions1 = data.frame(matrix(ncol = 1, nrow = nrow(deletions)))
+    colnames(deletions1) <- c('deletion')
+
+    # Loop to generate deletion sequences
+    for (i in 1:nrow(deletions)){
+      deletion = sub(deletions$ALT[i], '', deletions$REF[i])
+      deletions1$deletion[i] = deletion
     }
 
-    ref_vec <- as.character(del_ALT$REF)
-    alt_vec <- as.character(del_ALT$ALT)
-    del_vec <- substr(ref_vec, nchar(alt_vec) + 1L, nchar(ref_vec))
+    # Combine deletions1 with the original data frame
+    deletions11 = data.frame(del_ALT, deletions1)
 
-    out <- data.frame(del_ALT, deletion = del_vec, stringsAsFactors = FALSE)
-    names(out) <- c("seqnames", "start", "end", "ALT", "REF", "indel_class", "deletion")
-    out
+    colnames(deletions11) <- c("seqnames", "start", "end", "ALT", "REF", "indel_class", "deletion")
+
+    return(deletions11)
   }
+  # This code defines a function called 'deletions_before_after' that extracts sequences before and after deletions in genomic data.
+  deletions_before_after = function(delecje_GRanges, k){
+    # Keep only standard chromosomes
+    Strelka_standard_chromosomes <- keepStandardChromosomes(delecje_GRanges, pruning.mode = 'coarse')
+    delecje_dataframe <- data.frame(Strelka_standard_chromosomes)
 
-  deletions_before_after <- function(delecje_GRanges, k) {
-    k <- as.integer(k)
-    gr_std <- keepStandardChromosomes(delecje_GRanges, pruning.mode = "coarse")
-    seqlevelsStyle(gr_std) <- "UCSC"
+    # Set the sequence style
     seqlevelsStyle(Hsapiens) <- "UCSC"
 
-    df <- as.data.frame(gr_std)
-    s_pos <- start(gr_std)
-    e_pos <- end(gr_std)
-    chr_vec <- as.character(seqnames(gr_std))
+    # Deletion
+    now = GRanges(delecje_dataframe$seqnames, IRanges(start = delecje_dataframe$start + 1, end = delecje_dataframe$end))
+    seqlevelsStyle(now) <- "UCSC"
+    seq_now = data.frame(getSeq(Hsapiens, now))
+    colnames(seq_now) <- c('deletion')
 
-    seq_now <- as.character(getSeq(Hsapiens, GRanges(chr_vec, IRanges(start = s_pos + 1L, end = e_pos))))
-    seq_after <- as.character(getSeq(Hsapiens, GRanges(chr_vec, IRanges(start = e_pos + 1L, end = e_pos + k))))
-    seq_before <- as.character(getSeq(Hsapiens, GRanges(chr_vec, IRanges(start = s_pos + 1L - k, end = s_pos))))
+    # Sequence after the deletion
+    after = GRanges(delecje_dataframe$seqnames, IRanges(start = delecje_dataframe$end + 1, end = delecje_dataframe$end + k))
+    seqlevelsStyle(after) <- "UCSC"
+    seq_after = data.frame(getSeq(Hsapiens, after))
+    colnames(seq_after) <- c('after')
 
-    data.frame(df, before = seq_before, deletion = seq_now, after = seq_after, stringsAsFactors = FALSE)
+    # Sequence before the deletion
+    before = GRanges(delecje_dataframe$seqnames, IRanges(start = delecje_dataframe$start + 1 - k, end = delecje_dataframe$start))
+    seqlevelsStyle(before) <- "UCSC"
+    seq_before = data.frame(getSeq(Hsapiens, before))
+    colnames(seq_before) <- c('before')
+
+    # Create a new data frame
+    new_data_frame = data.frame(Strelka_standard_chromosomes, seq_before, seq_now, seq_after)
+
+    return(new_data_frame)
   }
 
   #insertions
-  insertions_maker <- function(ins_ALT) {
-    n <- nrow(ins_ALT)
-    if (n == 0L) {
-      out <- ins_ALT
-      out$indels <- character(0)
-      names(out) <- c("seqnames", "start", "end", "ALT", "REF", "indel_class", "indels")
-      return(out)
+  insertions_maker = function(ins_ALT) {
+    # Divide ALT and REF for easier manipulation
+    ALT_ins = data.frame(ins_ALT$ALT)
+    colnames(ALT_ins) <- c('ALT')
+    REF_ins = data.frame(ins_ALT$REF)
+    colnames(REF_ins) <- c('REF')
+    insertions = data.frame(REF_ins, ALT_ins)
+
+    # Create a data frame to store insertions
+    insertions1 = data.frame(matrix(ncol = 1, nrow = nrow(insertions)))
+    colnames(insertions1) <- c('insercja')
+
+    # Loop to create insertion sequences
+    for (i in 1:nrow(insertions)) {
+      insertion = sub(insertions$REF[i], '', insertions$ALT[i])
+      insertions1$insercja[i] = insertion
     }
 
-    ref_vec <- as.character(ins_ALT$REF)
-    alt_vec <- as.character(ins_ALT$ALT)
-    ins_vec <- substr(alt_vec, nchar(ref_vec) + 1L, nchar(alt_vec))
+    insertions11 = data.frame(ins_ALT, insertions1$insercja)
 
-    out <- data.frame(ins_ALT, indels = ins_vec, stringsAsFactors = FALSE)
-    names(out) <- c("seqnames", "start", "end", "ALT", "REF", "indel_class", "indels")
-    out
+    colnames(insertions11) <- c("seqnames", "start", "end", "ALT", "REF", "indel_class", "indels")
+
+    return(insertions11)
   }
   # This code defines a function called 'insertions_before_after' that extracts sequences before and after insertions in genomic data.
-  insertions_before_after <- function(insercje_GRanges, k) {
-    k <- as.integer(k)
-    gr_std <- keepStandardChromosomes(insercje_GRanges, pruning.mode = "coarse")
-    seqlevelsStyle(gr_std) <- "UCSC"
-    seqlevelsStyle(Hsapiens) <- "UCSC"
+  insertions_before_after=function(insercje_GRanges, k){
 
-    df <- as.data.frame(gr_std)
-    s_pos <- start(gr_std)
-    e_pos <- end(gr_std)
-    chr_vec <- as.character(seqnames(gr_std))
+    insercje_GRanges<-GRanges_insercje
 
-    seq_after <- as.character(getSeq(Hsapiens, GRanges(chr_vec, IRanges(start = e_pos + 1L, end = e_pos + k))))
-    seq_before <- as.character(getSeq(Hsapiens, GRanges(chr_vec, IRanges(start = s_pos + 1L - k, end = s_pos))))
+    # Filtering and keeping only standard chromosomes in the genomic data
+    Strelka_standard_chromosomes <- keepStandardChromosomes(insercje_GRanges, pruning.mode= 'coarse')
 
-    data.frame(df, before = seq_before, indels = insercje$indels, after = seq_after, stringsAsFactors = FALSE)
+    # Creating a data frame from the filtered genomic data
+    insercje_dataframe <- data.frame(Strelka_standard_chromosomes)
+
+    # Setting the style of sequence levels for the human genome to "UCSC"
+    seqlevelsStyle(Hsapiens)<-"UCSC"
+
+    # Generating sequences after each insertion position
+    now = GRanges(insercje_dataframe$seqnames, IRanges(start=insercje_dataframe$start+1, end=insercje_dataframe$end))
+    seqlevelsStyle(now)<-"UCSC"
+
+    # Extracting sequences using the human genome reference
+    seq_now = data.frame(getSeq(Hsapiens, now))
+    colnames(seq_now) <- c('deletion')
+
+    # Generating sequences after each insertion position (specified by 'k' length)
+    after = GRanges(insercje_dataframe$seqnames, IRanges(start=insercje_dataframe$end+1, end=insercje_dataframe$end+k))
+    seqlevelsStyle(after)<-"UCSC"
+
+    # Extracting sequences using the human genome reference
+    seq_after = data.frame(getSeq(Hsapiens, after))
+    colnames(seq_after) <- c('after')
+
+    # Generating sequences before each insertion position (specified by 'k' length)
+    before = GRanges(insercje_dataframe$seqnames, IRanges(start=insercje_dataframe$start+1-k, end=insercje_dataframe$start))
+    seqlevelsStyle(before)<-"UCSC"
+
+    # Extracting sequences using the human genome reference
+    seq_before = data.frame(getSeq(Hsapiens, before))
+    colnames(seq_before) <- c('before')
+
+    # Creating a final data frame that includes relevant information
+    new_data_frame=data.frame(Strelka_standard_chromosomes, seq_before, insercje$indels, seq_after)
+
+    # Returning the final data frame
+    return(new_data_frame)
+
   }
 
   #MNV
@@ -604,82 +682,166 @@ MHDetect=function(vcf,k,N,genome, Interval){
 
 
   # This function, 'REPEATS_counter', counts the number of repeats in sequences before and after insertions.
-  REPEATS_counter <- function(indels_before_after) {
-    n <- nrow(indels_before_after)
-    repeat_count <- integer(n)
+  REPEATS_counter=function(indels_before_after){
 
-    if (n > 0L) {
-      ind_vec <- as.character(indels_before_after$indels)
-      aft_vec <- as.character(indels_before_after$after)
-      len_ind <- nchar(ind_vec)
-      len_aft <- nchar(aft_vec)
-      valid <- which(len_ind > 0L & len_aft > 0L)
+    # Create an empty data frame to store repeat counts
+    powtorzenia = data.frame(matrix(ncol = 1, nrow = 0))
+    colnames(powtorzenia) <- c('repeat_count')
+    #microhomology = data.frame(matrix(ncol = 1, nrow = 0))
+    #colnames(microhomology) <- c('microhomology')
 
-      if (length(valid) > 0L) {
-        repeat_count[valid] <- vapply(valid, function(i) {
-          d <- ind_vec[i]
-          a <- aft_vec[i]
-          step <- len_ind[i]
-          df <- substr(d, 1L, len_aft[i])
-          repeats <- gregexpr(df, a, fixed = TRUE)[[1L]]
-          if (repeats[1L] != 1L) return(0L)
-          if (length(repeats) == 1L) return(1L)
+    # Loop through each insertion sequence
+    for (i in 1:nrow(indels_before_after)){
 
-          diffs <- diff(repeats) == step
-          b <- match(FALSE, diffs)
-          if (is.na(b)) length(repeats) else b
-        }, integer(1L))
+      length_indels<- nchar(toString(indels_before_after$indels[i]))
+
+      if (length_indels > 0){
+
+        # Limit the deletion length to the length of the 'after' sequence
+        length_after <- nchar(indels_before_after$after[i])
+        df <- substring(indels_before_after$indels[i], 1, length_after)
+
+        # Find positions of repeats
+        repeats = unlist(gregexpr(df, indels_before_after$after[i]))
+
+        if (repeats[1] == 1){ # Check if the first position in the 'repeats' vector is 1, allowing for further analysis
+
+          length_indels = nchar(toString(indels_before_after$indels[i]))
+          a = diff(repeats) == length_indels # Calculate the difference between elements
+          b = match(FALSE, a) # Count the number of repeats until FALSE
+
+          if (is.na(b) == TRUE) {
+
+            repeat_count = length(repeats) # Count of repeats from 'repeats'
+
+            if (repeat_count >= 2){
+              powtorzenia[nrow(powtorzenia) + 1, ] = repeat_count
+              #microhomology[nrow(microhomology) + 1, ] = 'Repeat-mediated'
+            } else{
+              powtorzenia[nrow(powtorzenia) + 1, ] = repeat_count
+              #microhomology[nrow(microhomology) + 1, ] = 'Another classification'
+            }
+
+
+          } else {
+
+            repeat_count = b # Count of repeats until the first FALSE
+
+            if (repeat_count >= 2){
+              powtorzenia[nrow(powtorzenia) + 1, ] = repeat_count
+              #microhomology[nrow(microhomology) + 1, ] = 'Repeat-mediated'
+            } else{
+              powtorzenia[nrow(powtorzenia) + 1, ] = repeat_count
+              #microhomology[nrow(microhomology) + 1, ] = 'Another classification'
+            }
+          }
+
+
+        } else {
+
+          powtorzenia[nrow(powtorzenia) + 1, ] = 0
+          #microhomology[nrow(microhomology) + 1, ] = 'Another classification'
+
+        }
+
+      } else {
+        powtorzenia[nrow(powtorzenia) + 1, ] = 0
       }
+
     }
 
-    data.frame(indels_before_after, repeat_count = repeat_count, stringsAsFactors = FALSE)
+    new_data_frame = data.frame(indels_before_after, powtorzenia) #,microhomology)
+    return(new_data_frame)
   }
 
   # This function, 'NUCLEOTIDE_counter', counts the number of matching nucleotides in sequences before and after insertions.
-  NUCLEOTIDE_counter <- function(REPEATS) {
-    n <- nrow(REPEATS)
-    matching_nucleotides_count <- integer(n)
+  NUCLEOTIDE_counter=function(REPEATS){
 
-    if (n > 0L) {
-      ind_vec <- as.character(REPEATS$indels)
-      aft_vec <- as.character(REPEATS$after)
-      len_ind <- nchar(ind_vec)
-      len_aft <- nchar(aft_vec)
+    # Create an empty data frame to store nucleotide match counts
+    l_nukleotydow = data.frame(matrix(ncol = 1, nrow = 0))
+    colnames(l_nukleotydow) <- c('matching_nucleotides_count')
+    #n_klasyfikacja = data.frame(matrix(ncol = 1, nrow = 0))
+    #colnames(n_klasyfikacja) <- c('n_classification')
 
-      matching_nucleotides_count <- vapply(seq_len(n), function(i) {
-        n_cmp <- min(len_ind[i], len_aft[i])
-        if (n_cmp == 0L) return(0L)
-        d_raw <- charToRaw(substr(ind_vec[i], 1L, n_cmp))
-        a_raw <- charToRaw(substr(aft_vec[i], 1L, n_cmp))
-        diffs <- which(d_raw != a_raw)
-        if (length(diffs) == 0L) n_cmp else diffs[1L] - 1L
-      }, integer(1L))
+    # Loop through each insertion sequence
+    for (i in 1:nrow(REPEATS)){
+
+      # Limit the length of deletion and after sequences to their respective lengths
+      length_after <- nchar(REPEATS$after[i])
+      length_indel <- nchar(REPEATS$indels[i])
+      delecja_skrocona <- substring(REPEATS$indels[i], 1, length_after)
+      after_skrocona <- substring(REPEATS$after[i], 1, length_indel)
+
+      # Convert characters to data frames using 'utf8ToInt' and 'intToUtf8'
+      indel <- as.data.frame(Map(intToUtf8, as.list(utf8ToInt(delecja_skrocona))))
+      after <- as.data.frame(Map(intToUtf8, as.list(utf8ToInt(after_skrocona))))
+      dl_del <- length(indel)
+
+      # Compare each character in 'indel' and 'after' sequences
+      line <- indel == after
+      a <- match(FALSE, line)
+
+      if (is.na(a) == TRUE){
+        ile_true <- length(line)
+
+        if (ile_true > REPEATS$repeat_count[i]){
+          l_nukleotydow[nrow(l_nukleotydow) + 1, ] = ile_true
+          #n_klasyfikacja[nrow(n_klasyfikacja) + 1,]  = 'Microhomology mediated'
+        } else{
+          l_nukleotydow[nrow(l_nukleotydow) + 1, ] = ile_true
+          #n_klasyfikacja[nrow(n_klasyfikacja) + 1,]  = '0'
+        }
+
+      } else {
+        ile_true <- a - 1
+
+        if (ile_true > REPEATS$repeat_count[i]){
+          l_nukleotydow[nrow(l_nukleotydow) + 1, ] = ile_true
+          #n_klasyfikacja[nrow(n_klasyfikacja) + 1,]= 'Microhomology mediated'
+        } else{
+          l_nukleotydow[nrow(l_nukleotydow) + 1, ] = ile_true
+          #n_klasyfikacja[nrow(n_klasyfikacja) + 1,]  = '0'
+
+        }
+      }
+
     }
 
-    data.frame(
-      REPEATS,
-      matching_nucleotides_count = matching_nucleotides_count,
-      stringsAsFactors = FALSE
-    )
+    new_data_frame = data.frame(REPEATS, l_nukleotydow) #, n_klasyfikacja)
+    return(new_data_frame)
   }
 
   # This function, 'classification', classifies insertion sequences based on the number of matching nucleotides and repeat counts.
-  classification <- function(nucleotide, N) {
-    N <- as.integer(N)
-    rep_v <- nucleotide$repeat_count
-    mh_v <- nucleotide$matching_nucleotides_count
+  classification=function(nucleotide, N){
 
-    microhomology_classification <- ifelse(
-      rep_v >= 2L,
-      "Repeat-mediated",
-      ifelse(mh_v >= N, "Microhomology mediated", "Other")
-    )
+    # Create an empty data frame to store microhomology classification
+    microhomology = data.frame(matrix(ncol = 1, nrow = (nrow(nucleotide))))
+    colnames(microhomology) <- c('microhomology_classification')
 
-    data.frame(
-      nucleotide,
-      microhomology_classification = microhomology_classification,
-      stringsAsFactors = FALSE
-    )
+    # Loop through each insertion sequence
+    for (i in 1:nrow(nucleotide)){
+
+      # Check if the repeat count is greater than or equal to 2
+      if ((nucleotide$repeat_count[i]) >= 2){
+        microhomology[i,] = 'Repeat-mediated'
+
+      }else{
+
+        # Check if the count of matching nucleotides is greater than or equal to N
+        if ((nucleotide$matching_nucleotides_count[i]) >= N){
+          microhomology[i,] = 'Microhomology mediated'
+
+        }else{
+          microhomology[i,] = 'No classification'
+
+        }
+
+      }
+    }
+
+    # Combine the original nucleotide data and microhomology classification
+    new_data_frame = data.frame(nucleotide, microhomology)
+    return(new_data_frame)
   }
 
   # Extract indel data from the VCF file
